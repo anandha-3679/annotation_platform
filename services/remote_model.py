@@ -109,9 +109,9 @@ def adapt_unet_response(
 
     for idx, name in enumerate(raw.get("class_names", [])):
         color, location = class_style(name, idx)
-        conf = float(raw.get("confidence", {}).get(name, 0.0))
-        thr = float(raw.get("thresholds", {}).get(name, 0.5))
-        unc = float(raw.get("uncertainty", {}).get(name, 0.0))
+        conf = float((raw.get("confidence") or {}).get(name) or 0.0)
+        thr = float((raw.get("thresholds") or {}).get(name) or 0.5)
+        unc = float((raw.get("uncertainty") or {}).get(name) or 0.0)
         detected = conf >= thr
         slug = slugify(name)
         all_conf.append(conf)
@@ -142,7 +142,7 @@ def adapt_unet_response(
         )
 
     confidence = max(detected_conf) if detected_conf else (max(all_conf) if all_conf else 0.0)
-    uncertainty = float(raw.get("image_uncertainty", 0.0))
+    uncertainty = float(raw.get("image_uncertainty") or 0.0)
 
     return PredictionOutput(
         mask_png_bytes=_png_bytes(composite),
