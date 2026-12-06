@@ -23,7 +23,6 @@ from core.database import get_async_session
 from models.tables import Image, Prediction, User
 from services.model_service import model_service
 from services.remote_model import RemoteModelError, adapt_unet_response, remote_model_client
-from services.dicom_service import preprocess_for_dl
 from services import storage_service
 
 logger = logging.getLogger(__name__)
@@ -175,9 +174,9 @@ async def predict_image(
                 detail="Image file not found in storage",
             )
         filename = image.original_name or os.path.basename(image.storage_path) or "image.png"
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         try:
-            dl_bytes, dl_filename, dl_content_type = preprocess_for_dl(image_bytes, filename)
-            raw = await remote_model_client.predict(dl_bytes, dl_filename, dl_content_type)
+            raw = await remote_model_client.predict(image_bytes, filename, content_type)
             prediction_result = adapt_unet_response(raw, image.width_px, image.height_px)
         except RemoteModelError as exc:
             logger.error("Remote inference failed for image %s: %s", image.id, exc)
