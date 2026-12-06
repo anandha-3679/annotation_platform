@@ -19,6 +19,7 @@ from models.tables import Image, Project, Prediction, Annotation, User
 from core.database import get_async_session
 from core.auth import current_active_user, optional_current_user
 from services.dicom_service import dicom_to_png_preview, is_dicom_file
+from services import storage_service
 
 logger = logging.getLogger(__name__)
 
@@ -47,19 +48,15 @@ class ImageResponse(BaseModel):
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def build_image_url(storage_path: str) -> str:
-    """Returns accessible URL for the storage path. If DICOM, returns web preview PNG if available."""
+    """Returns accessible URL for the storage path. If DICOM, returns web preview PNG URL."""
     if storage_path.startswith("http://") or storage_path.startswith("https://"):
         return storage_path
     normalized = storage_path.replace("\\", "/").lstrip("/")
-    
-    # If this is a DICOM file, check if a rendered PNG preview exists
-    if normalized.lower().endswith((".dcm", ".dicom")):
-        preview_rel = f"{normalized}.preview.png"
-        preview_abs = os.path.join(STORAGE_DIR, preview_rel)
-        if os.path.exists(preview_abs):
-            return f"/storage/{preview_rel}"
 
-    return f"/storage/{normalized}"
+    if normalized.lower().endswith((".dcm", ".dicom")):
+        return storage_service.get_public_url(f"{normalized}.preview.png")
+
+    return storage_service.get_public_url(normalized)
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -218,18 +215,14 @@ async def upload_image(
     # Generate destination path
     safe_name = f"{uuid.uuid4().hex[:12]}_{os.path.basename(filename)}"
     relative_path = f"raw-images/{project_id}/{safe_name}"
-    target_abs = os.path.join(STORAGE_DIR, "raw-images", str(project_id), safe_name)
-    os.makedirs(os.path.dirname(target_abs), exist_ok=True)
 
-    # Write raw file (DICOM / image) to storage
-    with open(target_abs, "wb") as f:
-        f.write(contents)
+    # Write raw file (DICOM / image) to persistent Supabase Storage
+    content_type = file.content_type or ("application/dicom" if is_dcm else "image/png")
+    storage_service.upload_bytes(relative_path, contents, content_type)
 
     # If DICOM, also save high-resolution 8-bit PNG canvas preview
     if preview_bytes:
-        preview_target_abs = f"{target_abs}.preview.png"
-        with open(preview_target_abs, "wb") as f:
-            f.write(preview_bytes)
+        storage_service.upload_bytes(f"{relative_path}.preview.png", preview_bytes, "image/png")
 
     # Insert DB record
     image_record = Image(

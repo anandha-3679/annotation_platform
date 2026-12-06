@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.tables import Annotation, AnnotationVersion, Image, Prediction, User
 from core.database import get_async_session
 from core.auth import current_active_user, optional_current_user
+from services import storage_service
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +59,7 @@ def build_mask_url(storage_path: Optional[str]) -> Optional[str]:
         return None
     if storage_path.startswith("http://") or storage_path.startswith("https://"):
         return storage_path
-    normalized = storage_path.replace("\\", "/").lstrip("/")
-    return f"/storage/{normalized}"
+    return storage_service.get_public_url(storage_path)
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -111,11 +111,7 @@ async def save_annotation(
             timestamp_str = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
             filename = f"{payload.image_id}_{timestamp_str}.png"
             relative_mask_path = f"masks/{filename}"
-            abs_mask_path = os.path.join(STORAGE_DIR, "masks", filename)
-            os.makedirs(os.path.dirname(abs_mask_path), exist_ok=True)
-
-            with open(abs_mask_path, "wb") as f:
-                f.write(mask_bytes)
+            storage_service.upload_bytes(relative_mask_path, mask_bytes, "image/png")
 
             mask_path = relative_mask_path
         except Exception as e:
@@ -133,14 +129,13 @@ async def save_annotation(
         pred = pred_res.scalars().first()
         if pred and pred.mask_storage_path and mask_path:
             try:
-                ai_mask_abs = os.path.join(STORAGE_DIR, pred.mask_storage_path.replace("\\", "/").lstrip("/"))
-                human_mask_abs = os.path.join(STORAGE_DIR, mask_path.replace("\\", "/").lstrip("/"))
-                if os.path.exists(ai_mask_abs) and os.path.exists(human_mask_abs):
-                    with open(ai_mask_abs, "rb") as fa, open(human_mask_abs, "rb") as fb:
-                        from services.metrics import compute_dice
-                        real_dice = compute_dice(fa.read(), fb.read())
-                        if real_dice > 0:
-                            effective_dice = real_dice
+                ai_bytes = storage_service.download_bytes(pred.mask_storage_path)
+                human_bytes = storage_service.download_bytes(mask_path)
+                if ai_bytes and human_bytes:
+                    from services.metrics import compute_dice
+                    real_dice = compute_dice(ai_bytes, human_bytes)
+                    if real_dice > 0:
+                        effective_dice = real_dice
             except Exception as e:
                 logger.warning("Could not calculate real Dice score: %s", e)
 

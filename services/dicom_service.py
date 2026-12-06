@@ -94,3 +94,58 @@ def dicom_to_png_preview(file_bytes: bytes) -> Tuple[bytes, int, int, dict]:
 
     return png_bytes, cols, rows, metadata
 
+
+def preprocess_for_dl(
+    file_bytes: bytes, filename: str, target_size: int = 256
+) -> Tuple[bytes, str, str]:
+    """Preprocesses DICOM or standard image bytes into a 256x256 grayscale
+    percentile-normalized PNG for the DL model.
+
+    Returns (png_bytes, out_filename, content_type).
+    """
+    if is_dicom_file(filename, file_bytes):
+        with io.BytesIO(file_bytes) as bio:
+            ds = pydicom.dcmread(bio, force=True)
+        try:
+            arr = ds.pixel_array.astype(np.float32)
+        except Exception as e:
+            logger.error("Failed to read DICOM pixel_array for DL: %s", e)
+            raise ValueError(f"Cannot read pixel array from DICOM: {e}")
+
+        slope = getattr(ds, "RescaleSlope", 1.0)
+        intercept = getattr(ds, "RescaleIntercept", 0.0)
+        if slope != 1.0 or intercept != 0.0:
+            arr = arr * float(slope) + float(intercept)
+
+        try:
+            arr = apply_voi_lut(arr, ds).astype(np.float32)
+        except Exception:
+            pass
+
+        if getattr(ds, "PhotometricInterpretation", "MONOCHROME2") == "MONOCHROME1":
+            arr = np.amax(arr) - arr
+
+        if arr.ndim > 2:
+            arr = arr[:, :, 0]
+    else:
+        img = Image.open(io.BytesIO(file_bytes)).convert("L")
+        arr = np.asarray(img, dtype=np.float32)
+
+    # Robust intensity normalization: 1st-99th percentile clipping + min-max to 0..255
+    p_low, p_high = np.percentile(arr, (1, 99))
+    if p_high > p_low:
+        clipped = np.clip(arr, p_low, p_high)
+        norm = ((clipped - p_low) / (p_high - p_low)) * 255.0
+    else:
+        norm = np.clip(arr, 0.0, 255.0)
+
+    uint8_img = np.rint(norm).astype(np.uint8)
+    pil_img = Image.fromarray(uint8_img, mode="L").resize(
+        (target_size, target_size), Image.Resampling.BILINEAR
+    )
+
+    buf = io.BytesIO()
+    pil_img.save(buf, format="PNG")
+    base_name = filename.rsplit(".", 1)[0] if "." in filename else (filename or "xray")
+    return buf.getvalue(), f"{base_name}.png", "image/png"
+
