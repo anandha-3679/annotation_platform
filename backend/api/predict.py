@@ -24,6 +24,7 @@ from models.tables import Image, Prediction, User
 from services.model_service import model_service
 from services.remote_model import RemoteModelError, adapt_unet_response, remote_model_client
 from services.dicom_service import preprocess_for_dl
+from services import storage_service
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +75,7 @@ def build_mask_url(storage_path: Optional[str]) -> str:
         return ""
     if storage_path.startswith("http://") or storage_path.startswith("https://"):
         return storage_path
-    normalized = storage_path.replace("\\", "/").lstrip("/")
-    return f"/storage/{normalized}"
+    return storage_service.get_public_url(storage_path)
 
 
 async def load_image_bytes(storage_path: Optional[str]) -> Optional[bytes]:
@@ -91,11 +91,7 @@ async def load_image_bytes(storage_path: Optional[str]) -> Optional[bytes]:
         except httpx.HTTPError as exc:
             logger.error("Failed to download image %s: %s", storage_path, exc)
             return None
-    abs_path = os.path.join(STORAGE_DIR, storage_path.replace("\\", "/").lstrip("/"))
-    if not os.path.exists(abs_path):
-        return None
-    with open(abs_path, "rb") as f:
-        return f.read()
+    return storage_service.download_bytes(storage_path)
 
 
 @router.get("/model-info", tags=["predict"])
@@ -196,15 +192,11 @@ async def predict_image(
             seed=seed,
         )
 
-    # 5. Persist mask PNG(s) to storage/masks/
+    # 5. Persist mask PNG(s) to Supabase Storage
     timestamp_str = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
     mask_filename = f"pred_{image.id}_{timestamp_str}.png"
     relative_mask_path = f"masks/{mask_filename}"
-    abs_mask_path = os.path.join(STORAGE_DIR, "masks", mask_filename)
-    os.makedirs(os.path.dirname(abs_mask_path), exist_ok=True)
-
-    with open(abs_mask_path, "wb") as f:
-        f.write(prediction_result.mask_png_bytes)
+    storage_service.upload_bytes(relative_mask_path, prediction_result.mask_png_bytes, "image/png")
 
     # Per-class masks (remote model only); paths recorded inside findings_json
     for finding in prediction_result.findings:
@@ -212,8 +204,7 @@ async def predict_image(
         if not class_png:
             continue
         rel = f"masks/pred_{image.id}_{timestamp_str}_{finding['id']}.png"
-        with open(os.path.join(STORAGE_DIR, rel), "wb") as f:
-            f.write(class_png)
+        storage_service.upload_bytes(rel, class_png, "image/png")
         finding["mask_path"] = rel
         finding["mask_url"] = build_mask_url(rel)
 
