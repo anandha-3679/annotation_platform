@@ -187,7 +187,7 @@ async def update_project(
     """
     Update project details (name, description, status).
     """
-    stmt = select(Project).where(Project.id == project_id)
+    stmt = select(Project).where(Project.id == project_id, Project.owner_id == current_user.id)
     result = await session.execute(stmt)
     project = result.scalar_one_or_none()
 
@@ -242,7 +242,7 @@ async def delete_project(
     """
     Delete a project and cascade delete associated images and annotations.
     """
-    stmt = select(Project).where(Project.id == project_id)
+    stmt = select(Project).where(Project.id == project_id, Project.owner_id == current_user.id)
     result = await session.execute(stmt)
     project = result.scalar_one_or_none()
 
