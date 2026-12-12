@@ -64,12 +64,16 @@ def build_image_url(storage_path: str) -> str:
 async def get_image_detail(
     image_id: uuid.UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: Optional[User] = Depends(optional_current_user),
+    current_user: User = Depends(current_active_user),
 ):
     """
     Get detailed information for a single image.
     """
-    stmt = select(Image).where(Image.id == image_id)
+    stmt = (
+        select(Image)
+        .join(Project, Project.id == Image.project_id)
+        .where(Image.id == image_id, Project.owner_id == current_user.id)
+    )
     res = await session.execute(stmt)
     img = res.scalar_one_or_none()
     if not img:
@@ -174,7 +178,7 @@ async def upload_image(
     Stores file in storage/raw-images/{project_id}/ and inserts DB record.
     """
     # Verify project exists
-    proj_stmt = select(Project).where(Project.id == project_id)
+    proj_stmt = select(Project).where(Project.id == project_id, Project.owner_id == current_user.id)
     proj_res = await session.execute(proj_stmt)
     project = proj_res.scalar_one_or_none()
     if not project:

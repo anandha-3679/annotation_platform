@@ -17,10 +17,10 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.auth import optional_current_user
+from core.auth import current_active_user
 from core.config import settings
 from core.database import get_async_session
-from models.tables import Image, Prediction, User
+from models.tables import Image, Prediction, Project, User
 from services.model_service import model_service
 from services.remote_model import RemoteModelError, adapt_unet_response, remote_model_client
 from services import storage_service
@@ -114,14 +114,18 @@ async def warmup():
 async def predict_image(
     payload: PredictRequest,
     session: AsyncSession = Depends(get_async_session),
-    current_user: Optional[User] = Depends(optional_current_user),
+    current_user: User = Depends(current_active_user),
 ):
     """Generates AI segmentation mask, uncertainty estimation, and clinical findings.
 
     Persists prediction into the database if not already computed, or returns the existing prediction.
     """
-    # 1. Verify image exists
-    img_stmt = select(Image).where(Image.id == payload.image_id)
+    # 1. Verify image exists and belongs to current user
+    img_stmt = (
+        select(Image)
+        .join(Project, Project.id == Image.project_id)
+        .where(Image.id == payload.image_id, Project.owner_id == current_user.id)
+    )
     img_res = await session.execute(img_stmt)
     image = img_res.scalar_one_or_none()
     if not image:

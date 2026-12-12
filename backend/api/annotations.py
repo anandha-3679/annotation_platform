@@ -68,21 +68,20 @@ def build_mask_url(storage_path: Optional[str]) -> Optional[str]:
 async def save_annotation(
     payload: AnnotationCreate,
     session: AsyncSession = Depends(get_async_session),
-    current_user: Optional[User] = Depends(optional_current_user),
+    current_user: User = Depends(current_active_user),
 ):
     """
     Save or update human radiologist annotation for an image.
     Accepts base64 canvas export, saves mask PNG to disk, updates image status to 'done'.
     """
-    # 0. Ensure user context (fallback to demo radiologist if session token is missing)
-    if not current_user:
-        user_stmt = select(User).where(User.email == "radiologist@medora.health")
-        user_res = await session.execute(user_stmt)
-        current_user = user_res.scalars().first()
-        if not current_user:
-            user_stmt = select(User).limit(1)
-            user_res = await session.execute(user_stmt)
-            current_user = user_res.scalars().first()
+    from models.tables import Project
+    own_stmt = (
+        select(Image.id)
+        .join(Project, Project.id == Image.project_id)
+        .where(Image.id == payload.image_id, Project.owner_id == current_user.id)
+    )
+    if not (await session.execute(own_stmt)).scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
         if not current_user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
