@@ -213,12 +213,21 @@ async def save_annotation(
 async def get_annotation_for_image(
     image_id: uuid.UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: Optional[User] = Depends(optional_current_user),
+    current_user: User = Depends(current_active_user),
 ):
     """
     Fetch the latest saved annotation for an image.
     If no human annotation exists, checks for active AI prediction to pre-populate canvas.
     """
+    from models.tables import Project
+    own_stmt = (
+        select(Image.id)
+        .join(Project, Project.id == Image.project_id)
+        .where(Image.id == image_id, Project.owner_id == current_user.id)
+    )
+    if not (await session.execute(own_stmt)).scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+
     stmt = (
         select(Annotation)
         .where(Annotation.image_id == image_id)

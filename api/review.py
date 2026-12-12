@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.auth import optional_current_user
+from core.auth import current_active_user
 from core.database import get_async_session
 from models.tables import Annotation, Image, Prediction, Project, ReviewCycle, User
 
@@ -84,14 +84,14 @@ def resolve_image_url(storage_path: Optional[str]) -> str:
 async def get_review_queue(
     project_id: uuid.UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: Optional[User] = Depends(optional_current_user),
+    current_user: User = Depends(current_active_user),
 ):
     """Returns radiographs requiring review, sorted by highest uncertainty score first.
 
     This ensures that the most difficult or ambiguous cases are annotated first (Active Learning).
     """
     # 1. Verify project exists
-    proj_stmt = select(Project).where(Project.id == project_id)
+    proj_stmt = select(Project).where(Project.id == project_id, Project.owner_id == current_user.id)
     proj_res = await session.execute(proj_stmt)
     project = proj_res.scalar_one_or_none()
     if not project:
@@ -153,15 +153,18 @@ async def get_review_queue(
 async def trigger_retrain_batch(
     payload: RetrainRequest,
     session: AsyncSession = Depends(get_async_session),
-    current_user: Optional[User] = Depends(optional_current_user),
+    current_user: User = Depends(current_active_user),
 ):
     """Collects verified annotations and records a new ReviewCycle for model retraining."""
-    # Count verified annotations available for retraining
-    ann_stmt = select(Annotation)
+    # Count verified annotations available for retraining (scoped to user's projects)
+    ann_stmt = (
+        select(Annotation)
+        .join(Image, Image.id == Annotation.image_id)
+        .join(Project, Project.id == Image.project_id)
+        .where(Project.owner_id == current_user.id)
+    )
     if payload.project_id:
-        ann_stmt = ann_stmt.join(Image, Image.id == Annotation.image_id).where(
-            Image.project_id == payload.project_id
-        )
+        ann_stmt = ann_stmt.where(Image.project_id == payload.project_id)
     ann_res = await session.execute(ann_stmt)
     annotations = ann_res.scalars().all()
     count = len(annotations)
@@ -198,9 +201,13 @@ async def trigger_retrain_batch(
 async def list_review_cycles(
     project_id: uuid.UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: Optional[User] = Depends(optional_current_user),
+    current_user: User = Depends(current_active_user),
 ):
     """Returns all active learning retraining cycles for a project."""
+    proj_stmt = select(Project.id).where(Project.id == project_id, Project.owner_id == current_user.id)
+    if not (await session.execute(proj_stmt)).scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project {project_id} not found")
+
     stmt = (
         select(ReviewCycle)
         .where(ReviewCycle.project_id == project_id)

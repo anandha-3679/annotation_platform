@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.auth import optional_current_user
+from core.auth import current_active_user
 from core.database import get_async_session
 from models.tables import Annotation, Image, Prediction, Project, ReviewCycle, User
 
@@ -40,11 +40,11 @@ class CohortProgressResponse(BaseModel):
 async def get_progress(
     project_id: uuid.UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: Optional[User] = Depends(optional_current_user),
+    current_user: User = Depends(current_active_user),
 ):
     """Calculates comprehensive progress and active learning calibration metrics for a project."""
     # 1. Project details
-    proj_stmt = select(Project).where(Project.id == project_id)
+    proj_stmt = select(Project).where(Project.id == project_id, Project.owner_id == current_user.id)
     proj_res = await session.execute(proj_stmt)
     project = proj_res.scalar_one_or_none()
     if not project:
