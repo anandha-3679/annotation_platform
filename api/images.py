@@ -107,9 +107,13 @@ async def list_images_for_project(
     """
     List all chest X-ray images for a specific project/cohort.
     """
+    if not current_user:
+        return []
+
     stmt = (
         select(Image)
-        .where(Image.project_id == project_id)
+        .join(Project, Project.id == Image.project_id)
+        .where(Image.project_id == project_id, Project.owner_id == current_user.id)
         .order_by(Image.uploaded_at.desc())
     )
     result = await session.execute(stmt)

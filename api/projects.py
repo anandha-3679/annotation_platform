@@ -59,6 +59,9 @@ async def list_projects(
     """
     List all cohorts/projects with counts of total images and completed annotations.
     """
+    if not current_user:
+        return []
+
     stmt = (
         select(
             Project,
@@ -66,6 +69,7 @@ async def list_projects(
             func.count(case((Image.status == "done", 1))).label("annotated_images"),
         )
         .outerjoin(Image, Image.project_id == Project.id)
+        .where(Project.owner_id == current_user.id)
         .group_by(Project.id)
         .order_by(Project.created_at.desc())
     )
@@ -140,6 +144,9 @@ async def get_project(
     """
     Get detailed information for a specific project.
     """
+    if not current_user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
     stmt = (
         select(
             Project,
@@ -147,7 +154,7 @@ async def get_project(
             func.count(case((Image.status == "done", 1))).label("annotated_images"),
         )
         .outerjoin(Image, Image.project_id == Project.id)
-        .where(Project.id == project_id)
+        .where(Project.id == project_id, Project.owner_id == current_user.id)
         .group_by(Project.id)
     )
     result = await session.execute(stmt)
